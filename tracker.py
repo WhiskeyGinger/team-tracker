@@ -145,24 +145,29 @@ def live_lines(g):
     return [l for l in ('%s %s · %s'%(g['league_icon'],g['league'],g['clock']),
                         ('🏈 %s ball'%g['possession']) if g['football'] and g['possession'] else '',tv_line(g)) if l]
 
+def card(g):
+    """One game as its own card, like the server's Crunch Time posts."""
+    if g['state']=='in':
+        return {'title':'🔥 LIVE · %s'%scoreline(g),'color':LIVE_COLOR,'description':'\n'.join(live_lines(g))}
+    if g['state']=='post':
+        return {'title':'🏁 FINAL · %s'%scoreline(g),'color':FINAL_COLOR,'description':'%s %s · %s'%(g['league_icon'],g['league'],winner_line(g))}
+    return {'title':'🕒 %s · %s'%(clock(g['start']),matchup(g)),'color':UPCOMING_COLOR,
+            'description':'\n'.join(l for l in ('%s %s'%(g['league_icon'],g['league']),tv_line(g)) if l)}
+
 def board(gs, now):
-    """The daily scoreboard: today's games (live, upcoming, final) and the rest of the week."""
-    today=now.astimezone(CT).date()
+    """The daily scoreboard message: a header line, one card per game today (live first), and a 'This week' card.
+    Returns (content, embeds). Discord allows 10 cards per message."""
+    lt=now.astimezone(CT); today=lt.date()
     todays=[g for g in gs if local(g['start']).date()==today]; later=[g for g in gs if local(g['start']).date()>today]
-    fields=[]
-    for g in todays:
-        if g['state']=='in': name,val='🔥 LIVE · %s'%scoreline(g),'\n'.join(live_lines(g))
-        elif g['state']=='post': name,val='🏁 FINAL · %s'%scoreline(g),'%s %s · %s'%(g['league_icon'],g['league'],winner_line(g))
-        else: name,val='🕒 %s · %s'%(clock(g['start']),matchup(g)),'\n'.join(l for l in ('%s %s'%(g['league_icon'],g['league']),tv_line(g)) if l)
-        fields.append({'name':name[:256],'value':val[:1024],'inline':False})
-    if not todays: fields.append({'name':'Today','value':'No games for your teams today.','inline':False})
-    if later:
-        rows=['%s %s · %s %s%s'%(g['league_icon'],matchup(g),local(g['start']).strftime('%a %b ')+str(local(g['start']).day),clock(g['start']),
-                                 (' · 📺 '+g['tv']) if g['tv'] else '') for g in later[:12]]
-        fields.append({'name':'📅 This week','value':'\n'.join(rows)[:1024],'inline':False})
-    live=any(g['state']=='in' for g in todays)
-    return {'title':'📺 My Teams · %s'%(now.astimezone(CT).strftime('%a %b ')+str(now.astimezone(CT).day)),'color':LIVE_COLOR if live else UPCOMING_COLOR,
-            'fields':fields[:25],'footer':{'text':'Updated %s · scores from ESPN'%now.astimezone(CT).strftime('%I:%M %p CT').lstrip('0')}}
+    order={'in':0,'pre':1,'post':2}
+    cards=[card(g) for g in sorted(todays,key=lambda g:(order.get(g['state'],1),g['start']))][:9]
+    rows=['%s %s · %s %s%s'%(g['league_icon'],matchup(g),local(g['start']).strftime('%a %b ')+str(local(g['start']).day),clock(g['start']),
+                             (' · 📺 '+g['tv']) if g['tv'] else '') for g in later[:12]]
+    week={'title':'📅 This week','color':UPCOMING_COLOR,'description':('\n'.join(rows) or 'No more games this week.')[:4000],
+          'footer':{'text':'Updated %s · scores from ESPN'%lt.strftime('%I:%M %p CT').lstrip('0')}}
+    if not todays: cards=[{'title':'No games for your teams today','color':UPCOMING_COLOR}]
+    head='**📺 My Teams · %s**'%(lt.strftime('%a %b ')+str(lt.day))
+    return head, cards+[week]
 
 def start_msg(g):
     return {'title':'🟢 STARTING · %s'%matchup(g),'color':LIVE_COLOR,
@@ -220,7 +225,7 @@ def tick(s, now, fetch=get, post=send, log=print):
             s['started'][g['id']]=now.isoformat()                 # found late (already well under way): no stale "starting" alert
         if g['state']=='post' and g['completed'] and g['id'] not in s['finals']:
             if post(HOOK,payload([final_msg(g)],ping=True)): s['finals'][g['id']]=now.isoformat()
-    body=payload([board(gs,now)]); mid=s['boards'].get(day)
+    head,cards=board(gs,now); body=payload(cards); body['content']=head; mid=s['boards'].get(day)
     if mid: mid=post(HOOK,body,'PATCH',mid)
     if not mid and now.astimezone(CT).hour<6: return gs        # the new day's board starts at 6 AM Central
     if not mid: mid=post(HOOK,body)

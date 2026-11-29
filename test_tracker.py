@@ -31,11 +31,12 @@ class Tracker(unittest.TestCase):
                    'football/college-football':[ev('2','Missouri Tigers','Oklahoma Sooners','2026-11-28T18:00Z','post',True,'Final',hs='31',as_='34',tv=('SEC Network',),ranks=(23,17))],
                    'football/nfl':[ev('3','Pittsburgh Steelers','Baltimore Ravens','2026-12-01T01:15Z',tv=('NBC',))],
                    'soccer/ger.1':[ev('4','Bayern Munich','Borussia Dortmund','2026-11-29T17:30Z',tv=())]})
-        gs=T.games(NOW,f,log=lambda *a:None,cache={}); b=T.board(gs,NOW); txt=json.dumps(b,ensure_ascii=False)
+        gs=T.games(NOW,f,log=lambda *a:None,cache={}); head,b=T.board(gs,NOW); txt=json.dumps(b,ensure_ascii=False)
+        self.assertEqual(head,'**📺 My Teams · Sat Nov 28**'); self.assertEqual([c['title'][:7] for c in b[:2]],['🔥 LIVE ','🏁 FINAL']); self.assertEqual(b[-1]['title'],'📅 This week')
         self.assertIn('🔥 LIVE · Nuggets 41 @ Thunder 48',txt); self.assertIn('🏀 NBA · 2nd quarter · 4:12 left\\n📺 ESPN',txt)
         self.assertIn('🏁 FINAL · #17 Oklahoma 34 @ #23 Missouri 31',txt); self.assertIn('🎓 College football · **#17 Oklahoma** win ✅',txt)
         self.assertIn('📅 This week',txt); self.assertIn('Ravens @ Steelers',txt); self.assertIn('📺 NBC',txt)
-        self.assertEqual(b['color'],T.LIVE_COLOR)
+        self.assertEqual((b[0]['color'],b[1]['color']),(T.LIVE_COLOR,T.FINAL_COLOR))
     def test_football_possession_and_clock(self):
         g=T.parse(ev('5','Missouri Tigers','Oklahoma Sooners','2026-11-29T00:00Z','in',hs='31',as_='31',tv=('SEC Network',),period=4,clock='4:36',ranks=(23,17),poss='2'),
                   T.TEAMS[1],'football/college-football')
@@ -44,13 +45,14 @@ class Tracker(unittest.TestCase):
         self.assertEqual(T.clock_text({},{'period':5,'displayClock':'2:10'},'basketball/nba'),'OT · 2:10 left')
     def test_alerts_once_and_board_edited_in_place(self):
         calls=[]
-        def post(hook,body,method='POST',mid=None): calls.append((method,mid,body['embeds'][0]['title'])); return mid or 'm%d'%len(calls)
+        def post(hook,body,method='POST',mid=None):
+            calls.append((method,mid,('BOARD ' if 'content' in body else '')+body['embeds'][0]['title'])); return mid or 'm%d'%len(calls)
         live=fetcher({'basketball/nba':[ev('1','Oklahoma City Thunder','Denver Nuggets','2026-11-29T00:20Z','in',detail='Q1 9:00',hs='4',as_='2')]})
         s=T.load('/nonexistent/x.json')
         T._CACHE.clear(); T.tick(s,NOW,live,post,log=lambda *a:None); T.tick(s,NOW+dt.timedelta(minutes=2),live,post,log=lambda *a:None)
         titles=[c[2] for c in calls]
         self.assertEqual(sum(t.startswith('🟢 STARTING') for t in titles),1)
-        self.assertEqual([c[0] for c in calls if c[2].startswith('📺')],['POST','PATCH'])
+        self.assertEqual([c[0] for c in calls if c[2].startswith('BOARD')],['POST','PATCH'])
         T._CACHE.clear(); done=fetcher({'basketball/nba':[ev('1','Oklahoma City Thunder','Denver Nuggets','2026-11-29T00:20Z','post',True,'Final',hs='112',as_='108')]})
         T.tick(s,NOW+dt.timedelta(hours=3),done,post,log=lambda *a:None); T.tick(s,NOW+dt.timedelta(hours=3,minutes=2),done,post,log=lambda *a:None)
         finals=[c[2] for c in calls if c[2].startswith('🏁')]
