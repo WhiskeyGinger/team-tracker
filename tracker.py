@@ -200,6 +200,7 @@ def keep_watching(gs, now):
 
 def main():
     s=load(); start=time.time()
+    if os.environ.get('NEW_BOARD','').lower() in ('1','true','yes'): s['boards']={}     # post a fresh scoreboard (e.g. after moving channels)
     try:
         while True:
             now=dt.datetime.now(dt.timezone.utc); gs=tick(s,now); save(s,now)

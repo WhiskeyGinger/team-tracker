@@ -10,6 +10,10 @@ on:
         description: Stop watching after this many minutes (0 = one check, then stop)
         required: false
         default: '340'
+      new_board:
+        description: Post a brand-new scoreboard instead of editing today's (use after changing channels)
+        required: false
+        default: 'false'
 concurrency:
   group: tracker
   cancel-in-progress: false
@@ -33,6 +37,7 @@ jobs:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           PING_USER_ID: ${{ vars.PING_USER_ID || '' }}
           MAX_MINUTES: ${{ inputs.minutes || '340' }}
+          NEW_BOARD: ${{ inputs.new_board || 'false' }}
         run: python tracker.py
       - uses: actions/cache/save@v4
         if: always()
