@@ -35,6 +35,8 @@ def get(url, opener=urllib.request.urlopen, tries=3, sleep=time.sleep):
     for a in range(tries):
         try:
             with opener(urllib.request.Request(url,headers=UA),timeout=25) as r: return json.loads(r.read().decode())
+        except urllib.error.HTTPError as e:
+            if e.code<500 or a==tries-1: raise                 # 4xx: the request itself is wrong, retrying will not help
         except (urllib.error.URLError,TimeoutError,ValueError):
             if a==tries-1: raise
             sleep(3*(a+1))
@@ -78,6 +80,7 @@ def games(now, fetch=get, log=print, teams=TEAMS):
     for team in teams:
         for path in team['paths']:
             try: data=fetch(url_for(path,today,end,team.get('params')))
+            except urllib.error.HTTPError as e: log('scoreboard error',path,e.code,e.read()[:200]); continue
             except Exception as e: log('scoreboard error',path,type(e).__name__); continue
             for ev in data.get('events') or []:
                 g=parse(ev,team,path)
