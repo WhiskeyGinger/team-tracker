@@ -41,9 +41,11 @@ def get(url, opener=urllib.request.urlopen, tries=3, sleep=time.sleep):
             if a==tries-1: raise
             sleep(3*(a+1))
 
-def url_for(path, start, end, params=None):
-    q='dates=%s-%s'%(start.strftime('%Y%m%d'),end.strftime('%Y%m%d'))+''.join('&%s=%s'%kv for kv in (params or {}).items())+'&limit=300'
-    return ESPN%path+'?'+q
+def url_for(path, day, params=None):
+    """One day's scoreboard (ESPN rejects multi-day ranges on these endpoints)."""
+    return ESPN%path+'?dates=%s'%day.strftime('%Y%m%d')+''.join('&%s=%s'%kv for kv in (params or {}).items())
+
+_CACHE={}        # (url) -> (fetched_at, data); future days are refreshed hourly, today on every tick
 
 def tv(comp):
     names=[]
@@ -74,17 +76,23 @@ def parse(event, team, path):
             'state':st.get('state','pre'),'completed':bool(st.get('completed')),'detail':st.get('shortDetail') or st.get('detail') or '',
             'tv':tv(comp)}
 
-def games(now, fetch=get, log=print, teams=TEAMS):
+def games(now, fetch=get, log=print, teams=TEAMS, cache=None):
     """All games for the tracked teams from today (Central) through the next WEEK_DAYS days, sorted by start time."""
-    today=now.astimezone(CT).date(); end=today+dt.timedelta(days=WEEK_DAYS); out={}
+    cache=_CACHE if cache is None else cache
+    today=now.astimezone(CT).date(); out={}
     for team in teams:
         for path in team['paths']:
-            try: data=fetch(url_for(path,today,end,team.get('params')))
-            except urllib.error.HTTPError as e: log('scoreboard error',path,e.code,e.read()[:200]); continue
-            except Exception as e: log('scoreboard error',path,type(e).__name__); continue
-            for ev in data.get('events') or []:
-                g=parse(ev,team,path)
-                if g: out[(g['team'],g['id'])]=g
+            for i in range(WEEK_DAYS+1):
+                url=url_for(path,today+dt.timedelta(days=i),team.get('params'))
+                hit=cache.get(url)
+                if i and hit and now-hit[0]<dt.timedelta(hours=1): data=hit[1]
+                else:
+                    try: data=fetch(url); cache[url]=(now,data)
+                    except urllib.error.HTTPError as e: log('scoreboard error',path,e.code); continue
+                    except Exception as e: log('scoreboard error',path,type(e).__name__); continue
+                for ev in data.get('events') or []:
+                    g=parse(ev,team,path)
+                    if g: out[(g['team'],g['id'])]=g
     return sorted(out.values(),key=lambda g:g['start'])
 
 # --- messages --------------------------------------------------------------------------------------------------------

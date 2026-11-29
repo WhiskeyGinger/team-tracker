@@ -12,7 +12,9 @@ def ev(i, home, away, start, state='pre', completed=False, detail='7:00 PM CST',
 def fetcher(by_path):
     def fetch(url):
         for path,events in by_path.items():
-            if '/%s/scoreboard'%path in url: return {'events':events}
+            if '/%s/scoreboard'%path in url:
+                day=url.split('dates=')[1][:8]
+                return {'events':[e for e in events if T.local(e['date'].replace('Z','+00:00')).strftime('%Y%m%d')==day]}
         return {'events':[]}
     return fetch
 
@@ -27,7 +29,7 @@ class Tracker(unittest.TestCase):
                    'football/college-football':[ev('2','LSU Tigers','Oklahoma Sooners','2026-11-28T18:00Z','post',True,'Final',hs='17',as_='24',tv=('ABC',))],
                    'football/nfl':[ev('3','Pittsburgh Steelers','Baltimore Ravens','2026-12-01T01:15Z',tv=('NBC',))],
                    'soccer/ger.1':[ev('4','Bayern Munich','Borussia Dortmund','2026-11-29T17:30Z',tv=())]})
-        gs=T.games(NOW,f,log=lambda *a:None); b=T.board(gs,NOW); txt=json.dumps(b,ensure_ascii=False)
+        gs=T.games(NOW,f,log=lambda *a:None,cache={}); b=T.board(gs,NOW); txt=json.dumps(b,ensure_ascii=False)
         self.assertIn('🔴 **LIVE** · Q2 4:12 · 📺 ESPN',txt); self.assertIn('Thunder 48 – 41 Nuggets',txt)
         self.assertIn('🏁 **FINAL** ✅ W · **Sooners 24 – 17 Tigers**',txt); self.assertIn('Sooners @ Tigers',txt)
         self.assertIn('📅 This week',txt); self.assertIn('Steelers vs Ravens',txt); self.assertIn('📺 NBC',txt)
@@ -37,17 +39,17 @@ class Tracker(unittest.TestCase):
         def post(hook,body,method='POST',mid=None): calls.append((method,mid,body['embeds'][0]['title'])); return mid or 'm%d'%len(calls)
         live=fetcher({'basketball/nba':[ev('1','Oklahoma City Thunder','Denver Nuggets','2026-11-29T00:20Z','in',detail='Q1 9:00',hs='4',as_='2')]})
         s=T.load('/nonexistent/x.json')
-        T.tick(s,NOW,live,post,log=lambda *a:None); T.tick(s,NOW+dt.timedelta(minutes=2),live,post,log=lambda *a:None)
+        T._CACHE.clear(); T.tick(s,NOW,live,post,log=lambda *a:None); T.tick(s,NOW+dt.timedelta(minutes=2),live,post,log=lambda *a:None)
         titles=[c[2] for c in calls]
         self.assertEqual(sum('is starting' in t for t in titles),1)
         self.assertEqual([c[0] for c in calls if c[2].startswith('📺')],['POST','PATCH'])
-        done=fetcher({'basketball/nba':[ev('1','Oklahoma City Thunder','Denver Nuggets','2026-11-29T00:20Z','post',True,'Final',hs='112',as_='108')]})
+        T._CACHE.clear(); done=fetcher({'basketball/nba':[ev('1','Oklahoma City Thunder','Denver Nuggets','2026-11-29T00:20Z','post',True,'Final',hs='112',as_='108')]})
         T.tick(s,NOW+dt.timedelta(hours=3),done,post,log=lambda *a:None); T.tick(s,NOW+dt.timedelta(hours=3,minutes=2),done,post,log=lambda *a:None)
         finals=[c[2] for c in calls if c[2].startswith('🏁')]
         self.assertEqual(finals,['🏁 FINAL ✅ W · 🏀 Thunder 112 – 108 Nuggets'])
     def test_no_stale_start_alert_for_game_found_late(self):
         calls=[]; post=lambda h,b,m='POST',mid=None:(calls.append(b['embeds'][0]['title']),'x')[1]
-        late=fetcher({'football/nfl':[ev('9','Pittsburgh Steelers','Cleveland Browns','2026-11-28T21:00Z','in',detail='Q4 2:00')]})
+        T._CACHE.clear(); late=fetcher({'football/nfl':[ev('9','Pittsburgh Steelers','Cleveland Browns','2026-11-28T21:00Z','in',detail='Q4 2:00')]})
         T.tick(T.load('/nonexistent/x.json'),NOW,late,post,log=lambda *a:None)
         self.assertFalse([t for t in calls if 'is starting' in t])
     def test_keep_watching(self):
@@ -63,5 +65,13 @@ class Tracker(unittest.TestCase):
         calls=[]; post=lambda h,b,m='POST',mid=None:(calls.append(b),'x')[1]
         T.tick(T.load('/nonexistent/x.json'),dt.datetime(2026,11,29,8,0,tzinfo=UTC),fetcher({}),post,log=lambda *a:None)   # 2 AM Central
         self.assertEqual(calls,[])
+
+class Requests(unittest.TestCase):
+    def test_one_day_per_request_and_week_cached(self):
+        urls=[]; f=lambda u:(urls.append(u),{'events':[]})[1]; cache={}
+        T.games(NOW,f,log=lambda *a:None,teams=[T.TEAMS[0]],cache=cache)
+        self.assertEqual(len(urls),8); self.assertTrue(all('dates=' in u and '-' not in u.split('dates=')[1] for u in urls))
+        T.games(NOW+dt.timedelta(minutes=2),f,log=lambda *a:None,teams=[T.TEAMS[0]],cache=cache)
+        self.assertEqual(len(urls),9)                                   # only today is fetched again
 
 if __name__=='__main__': unittest.main()
