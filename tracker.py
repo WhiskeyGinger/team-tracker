@@ -146,11 +146,15 @@ def send(hook, body, method='POST', message_id=None, opener=urllib.request.urlop
     for a in range(3):
         try:
             req=urllib.request.Request(url,data=json.dumps(body).encode(),headers={'Content-Type':'application/json','User-Agent':'TeamTracker/1.0'},method=method)
-            with opener(req,timeout=20) as r: return json.loads(r.read() or b'{}').get('id') or message_id
+            with opener(req,timeout=20) as r:
+                mid=json.loads(r.read() or b'{}').get('id') or message_id; print('discord ok',method,mid); return mid
         except urllib.error.HTTPError as e:
             if e.code==429: sleep(3); continue
             if e.code==404 and message_id: return None          # board message was deleted: caller posts a new one
-            if e.code<500: return None
+            if e.code<500:
+                try: why=e.read()[:300]
+                except Exception: why=b''
+                print('discord error',method,e.code,why); return None
         except (urllib.error.URLError,TimeoutError): pass
         sleep(2**a)
     return None
