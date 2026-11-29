@@ -1,0 +1,35 @@
+name: Team tracker
+# Hourly, and from cron-job.org (workflow_dispatch). Each run refreshes the scoreboard, then keeps watching every
+# 2 minutes while a game is live or starting within 2 hours. One watcher at a time.
+on:
+  schedule:
+    - cron: "4 * * * *"
+  workflow_dispatch:
+concurrency:
+  group: tracker
+  cancel-in-progress: false
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m unittest
+      - uses: actions/cache/restore@v4
+        with:
+          path: .state
+          key: tracker-state-${{ github.run_id }}
+          restore-keys: tracker-state-
+      - name: Watch
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          PING_USER_ID: ${{ vars.PING_USER_ID || '' }}
+        run: python tracker.py
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: .state
+          key: tracker-state-${{ github.run_id }}
