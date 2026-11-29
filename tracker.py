@@ -27,7 +27,7 @@ TEAMS=[
     {'name':'Bayern Munich','icon':'⚽','match':('Bayern Munich','FC Bayern Munich','Bayern München'),
      'paths':('soccer/ger.1','soccer/uefa.champions','soccer/ger.dfb_pokal')},
 ]
-LEAGUE={'basketball/nba':'NBA','football/college-football':'College Football','baseball/college-softball':'College Softball',
+LEAGUE={'basketball/nba':'NBA','football/college-football':'College football','baseball/college-softball':'College softball',
         'football/nfl':'NFL','soccer/ger.1':'Bundesliga','soccer/uefa.champions':'Champions League','soccer/ger.dfb_pokal':'DFB-Pokal'}
 
 # --- data ------------------------------------------------------------------------------------------------------------
@@ -59,6 +59,29 @@ def tv(comp):
         if n and n not in out: out.append(n)
     return ', '.join(out[:3])
 
+LEAGUE_ICON={'football/college-football':'🎓','basketball/nba':'🏀','football/nfl':'🏈','baseball/college-softball':'🥎'}
+PERIOD_WORD={'basketball':'quarter','football':'quarter','hockey':'period'}
+
+def ordinal(n): return '%d%s'%(n,'th' if 10<=n%100<=20 else {1:'st',2:'nd',3:'rd'}.get(n%10,'th'))
+
+def side(c, college):
+    t=c.get('team') or {}
+    name=(t.get('location') if college else t.get('shortDisplayName')) or t.get('displayName') or '?'
+    rank=((c.get('curatedRank') or {}).get('current')) or 99
+    sc=c.get('score'); sc=sc.get('displayValue') if isinstance(sc,dict) else sc
+    return {'id':str(t.get('id') or ''),'name':('#%d %s'%(rank,name)) if rank<=25 else name,'score':str(sc if sc not in (None,'') else '0')}
+
+def clock_text(st, status, path):
+    """'4th quarter · 4:36 left', 'Halftime', 'OT · 2:10 left', soccer minute, or ESPN's own short text."""
+    sport=path.split('/')[0]; word=PERIOD_WORD.get(sport); period=int(status.get('period') or 0); clk=status.get('displayClock') or ''
+    short=st.get('shortDetail') or st.get('detail') or ''
+    if 'half' in short.lower() and 'time' in short.lower(): return 'Halftime'
+    if word and period:
+        regular=4 if sport!='hockey' else 3
+        when='%s %s'%(ordinal(period),word) if period<=regular else ('OT' if period==regular+1 else '%dOT'%(period-regular))
+        return '%s · %s left'%(when,clk) if clk and clk not in ('0:00','0.0') else ('End of '+when if clk else when)
+    return short
+
 def parse(event, team, path):
     """One game for `team`, or None if the team is not in it."""
     comp=(event.get('competitions') or [{}])[0]; teams=comp.get('competitors') or []
@@ -66,15 +89,20 @@ def parse(event, team, path):
     mine=[c for c in teams if names(c)&set(team['match'])]
     if not mine or len(teams)!=2: return None
     me=mine[0]; opp=[c for c in teams if c is not me][0]
-    st=(event.get('status') or comp.get('status') or {}).get('type') or {}
+    status=event.get('status') or comp.get('status') or {}; st=status.get('type') or {}
     try: start=dt.datetime.fromisoformat(event['date'].replace('Z','+00:00'))
     except (KeyError,ValueError): return None
-    short=lambda c:(c.get('team') or {}).get('shortDisplayName') or (c.get('team') or {}).get('displayName') or '?'
-    score=lambda c:str(c.get('score',{}).get('displayValue') if isinstance(c.get('score'),dict) else c.get('score') or '0')
-    return {'id':str(event.get('id')),'team':team['name'],'icon':team['icon'],'league':LEAGUE.get(path,path),'start':start.isoformat(),
-            'home':me.get('homeAway')=='home','me':short(me),'opp':short(opp),'my_score':score(me),'opp_score':score(opp),
+    college='college' in path
+    home=[c for c in teams if c.get('homeAway')=='home'] or [teams[0]]; away=[c for c in teams if c is not home[0]]
+    H,A,M,O=side(home[0],college),side(away[0],college),side(me,college),side(opp,college)
+    poss=str(((comp.get('situation') or {}).get('possession')) or '')
+    return {'id':str(event.get('id')),'team':team['name'],'icon':team['icon'],'league':LEAGUE.get(path,path),
+            'league_icon':LEAGUE_ICON.get(path) or ('⚽' if path.startswith('soccer') else team['icon']),'start':start.isoformat(),
+            'home':me.get('homeAway')=='home','me':M['name'],'opp':O['name'],'my_score':M['score'],'opp_score':O['score'],
+            'away_name':A['name'],'home_name':H['name'],'away_score':A['score'],'home_score':H['score'],
+            'possession':(H['name'] if poss==H['id'] else A['name'] if poss==A['id'] else '') if poss else '',
             'state':st.get('state','pre'),'completed':bool(st.get('completed')),'detail':st.get('shortDetail') or st.get('detail') or '',
-            'tv':tv(comp)}
+            'clock':clock_text(st,status,path),'tv':tv(comp),'football':path.startswith('football')}
 
 def games(now, fetch=get, log=print, teams=TEAMS, cache=None):
     """All games for the tracked teams from today (Central) through the next WEEK_DAYS days, sorted by start time."""
@@ -95,43 +123,53 @@ def games(now, fetch=get, log=print, teams=TEAMS, cache=None):
                     if g: out[(g['team'],g['id'])]=g
     return sorted(out.values(),key=lambda g:g['start'])
 
-# --- messages --------------------------------------------------------------------------------------------------------
+# --- messages (styled like the server's Crunch Time alerts) -----------------------------------------------------------
+LIVE_COLOR=15105570; FINAL_COLOR=9807270; UPCOMING_COLOR=3447003
+
 def local(iso): return dt.datetime.fromisoformat(iso).astimezone(CT)
 def clock(iso): return local(iso).strftime('%I:%M %p').lstrip('0')+' CT'
-def matchup(g): return '%s %s %s'%(g['me'],'vs' if g['home'] else '@',g['opp'])
-def line(g): return '%s %s – %s %s'%(g['me'],g['my_score'],g['opp_score'],g['opp'])
-def result_word(g):
+def matchup(g): return '%s @ %s'%(g['away_name'],g['home_name'])
+def scoreline(g): return '%s %s @ %s %s'%(g['away_name'],g['away_score'],g['home_name'],g['home_score'])
+def result(g):
     try: a,b=float(g['my_score']),float(g['opp_score'])
     except ValueError: return ''
-    return '✅ W' if a>b else '❌ L' if a<b else '➖ D'
+    return 'win' if a>b else 'loss' if a<b else 'draw'
+def winner_line(g):
+    r=result(g)
+    if r=='draw': return 'Draw'
+    win=g['me'] if r=='win' else g['opp']
+    return '**%s** win %s'%(win,'✅' if r=='win' else '❌')
+def tv_line(g): return '📺 %s'%g['tv'] if g['tv'] else ''
+
+def live_lines(g):
+    return [l for l in ('%s %s · %s'%(g['league_icon'],g['league'],g['clock']),
+                        ('🏈 %s ball'%g['possession']) if g['football'] and g['possession'] else '',tv_line(g)) if l]
 
 def board(gs, now):
-    """The daily scoreboard embed: today's games (live, upcoming, final) and the rest of the week."""
+    """The daily scoreboard: today's games (live, upcoming, final) and the rest of the week."""
     today=now.astimezone(CT).date()
     todays=[g for g in gs if local(g['start']).date()==today]; later=[g for g in gs if local(g['start']).date()>today]
     fields=[]
     for g in todays:
-        tvs=' · 📺 %s'%g['tv'] if g['tv'] else ''
-        if g['state']=='in': val='🔴 **LIVE** · %s%s\n**%s**'%(g['detail'],tvs,line(g))
-        elif g['state']=='post': val='🏁 **FINAL** %s · **%s**'%(result_word(g),line(g))
-        else: val='🕒 %s%s'%(clock(g['start']),tvs)
-        fields.append({'name':'%s %s · %s'%(g['icon'],matchup(g),g['league']),'value':val,'inline':False})
+        if g['state']=='in': name,val='🔥 LIVE · %s'%scoreline(g),'\n'.join(live_lines(g))
+        elif g['state']=='post': name,val='🏁 FINAL · %s'%scoreline(g),'%s %s · %s'%(g['league_icon'],g['league'],winner_line(g))
+        else: name,val='🕒 %s · %s'%(clock(g['start']),matchup(g)),'\n'.join(l for l in ('%s %s'%(g['league_icon'],g['league']),tv_line(g)) if l)
+        fields.append({'name':name[:256],'value':val[:1024],'inline':False})
     if not todays: fields.append({'name':'Today','value':'No games for your teams today.','inline':False})
     if later:
-        rows=['%s %s · %s %s%s'%(g['icon'],matchup(g),local(g['start']).strftime('%a %b ')+str(local(g['start']).day),clock(g['start']),
+        rows=['%s %s · %s %s%s'%(g['league_icon'],matchup(g),local(g['start']).strftime('%a %b ')+str(local(g['start']).day),clock(g['start']),
                                  (' · 📺 '+g['tv']) if g['tv'] else '') for g in later[:12]]
         fields.append({'name':'📅 This week','value':'\n'.join(rows)[:1024],'inline':False})
     live=any(g['state']=='in' for g in todays)
-    return {'title':'📺 My Teams · %s'%(now.astimezone(CT).strftime('%a %b ')+str(now.astimezone(CT).day)),'color':15548997 if live else 3447003,
+    return {'title':'📺 My Teams · %s'%(now.astimezone(CT).strftime('%a %b ')+str(now.astimezone(CT).day)),'color':LIVE_COLOR if live else UPCOMING_COLOR,
             'fields':fields[:25],'footer':{'text':'Updated %s · scores from ESPN'%now.astimezone(CT).strftime('%I:%M %p CT').lstrip('0')}}
 
 def start_msg(g):
-    return {'title':'🟢 %s %s is starting'%(g['icon'],matchup(g)),'color':5763719,
-            'description':'%s · %s%s'%(g['league'],clock(g['start']),(' · 📺 **%s**'%g['tv']) if g['tv'] else '')}
+    return {'title':'🟢 STARTING · %s'%matchup(g),'color':LIVE_COLOR,
+            'description':'\n'.join(l for l in ('%s %s · %s'%(g['league_icon'],g['league'],clock(g['start'])),tv_line(g)) if l)}
 
 def final_msg(g):
-    return {'title':'🏁 FINAL %s · %s %s'%(result_word(g),g['icon'],line(g)),'color':5763719 if result_word(g).startswith('✅') else 9807270,
-            'description':'%s · %s'%(g['league'],matchup(g))}
+    return {'title':'🏁 FINAL · %s'%scoreline(g),'color':FINAL_COLOR,'description':'%s %s · %s'%(g['league_icon'],g['league'],winner_line(g))}
 
 def payload(embeds, ping=False):
     m={'username':'Team Tracker','allowed_mentions':{'parse':[]},'embeds':embeds}
