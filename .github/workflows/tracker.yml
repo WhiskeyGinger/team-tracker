@@ -5,6 +5,11 @@ on:
   schedule:
     - cron: "4 * * * *"
   workflow_dispatch:
+    inputs:
+      minutes:
+        description: Stop watching after this many minutes (0 = one check, then stop)
+        required: false
+        default: '340'
 concurrency:
   group: tracker
   cancel-in-progress: false
@@ -27,6 +32,7 @@ jobs:
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           PING_USER_ID: ${{ vars.PING_USER_ID || '' }}
+          MAX_MINUTES: ${{ inputs.minutes || '340' }}
         run: python tracker.py
       - uses: actions/cache/save@v4
         if: always()
