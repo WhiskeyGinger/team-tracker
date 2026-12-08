@@ -36,6 +36,7 @@ jobs:
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           PING_USER_ID: ${{ vars.PING_USER_ID || '' }}
+          OWNER_PINGS: ${{ vars.OWNER_PINGS }}   # off = ping on game start and final only
           MAX_MINUTES: ${{ inputs.minutes || '340' }}
           NEW_BOARD: ${{ inputs.new_board || 'false' }}
         run: python tracker.py

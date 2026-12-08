@@ -84,4 +84,17 @@ class Requests(unittest.TestCase):
         T.games(NOW+dt.timedelta(minutes=2),f,log=lambda *a:None,teams=[T.TEAMS[0]],cache=cache)
         self.assertEqual(len(urls),9)                                   # only today is fetched again
 
+
+
+class OwnerPingTest(unittest.TestCase):
+    def test_owner_ping(self):
+        import tracker as T
+        b = T.owner_ping({'username': 'Team Tracker', 'allowed_mentions': {'parse': []}, 'embeds': []}, owner='7')
+        self.assertEqual(b['content'], '<@7>')
+        self.assertEqual(b['allowed_mentions'], {'parse': [], 'users': ['7']})
+        b2 = T.owner_ping({'content': '<@7>', 'allowed_mentions': {'parse': [], 'users': ['7']}}, owner='7')
+        self.assertEqual((b2['content'], b2['allowed_mentions']['users']), ('<@7>', ['7']))
+        self.assertTrue(T.OWNER_ID)
+
+
 if __name__=='__main__': unittest.main()
