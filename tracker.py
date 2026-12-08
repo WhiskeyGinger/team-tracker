@@ -12,6 +12,20 @@ ESPN='https://site.api.espn.com/apis/site/v2/sports/%s/scoreboard'
 CT=ZoneInfo('America/Chicago')
 HOOK=os.environ.get('DISCORD_WEBHOOK_URL','').strip()
 PING_USER_ID=os.environ.get('PING_USER_ID','').strip()        # optional: @mention on game start and final
+# 🔔 Owner pings (2026-12-07): #my-teams is the owner's private channel, so EVERY new post @mentions them (the server can sit
+# on "Only @mentions"). Edits never ping. OWNER_PINGS=off goes back to pinging on game start and final only.
+OWNER_PINGS=os.environ.get('OWNER_PINGS','').strip().lower()!='off'
+OWNER_ID=PING_USER_ID if PING_USER_ID.isdigit() else '1575909164377575586'
+
+def owner_ping(body, owner=None):
+    owner=OWNER_ID if owner is None else owner
+    if not owner: return body
+    b=dict(body); tag='<@%s>'%owner; text=b.get('content') or ''
+    if tag not in text: b['content']=(tag+' '+text).rstrip()[:2000]
+    am=dict(b.get('allowed_mentions') or {}); users=list(am.get('users') or [])
+    if owner not in users: users.append(owner)
+    am['parse']=[x for x in am.get('parse') or [] if x!='users']; am['users']=users; b['allowed_mentions']=am
+    return b
 STATE_PATH=Path(os.environ.get('STATE_PATH','.state/tracker.json'))
 POLL=int(os.environ.get('POLL_SECONDS','120') or 120)
 MAX_MINUTES=int(os.environ.get('MAX_MINUTES','340') or 340)
@@ -185,6 +199,7 @@ def payload(embeds, ping=False):
 def send(hook, body, method='POST', message_id=None, opener=urllib.request.urlopen, sleep=time.sleep):
     """POST a message (returns its id) or PATCH an existing one (returns its id). None on failure."""
     if not hook: print('[no webhook]',method,json.dumps(body,ensure_ascii=False)[:500]); return message_id or 'dry'
+    if method=='POST' and not message_id and OWNER_PINGS: body=owner_ping(body)
     url=hook+('/messages/%s'%message_id if message_id else '')+('&' if '?' in hook else '?')+'wait=true'
     for a in range(3):
         try:
